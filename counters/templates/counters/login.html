@@ -6,10 +6,11 @@
 
 {% block content %}
 <h2 class="content-heading">Přihlášení</h2>
-<p class="page-intro">
-    Přístup mají pouze zaměstnanci firmy.
-</p>
-
+{% if login_disabled %}
+<p class="page-intro">Přihlašování je momentálně vypnuté. Veřejná mapa je dostupná bez účtu.</p>
+<a class="btn secondary" href="{% url 'map' %}">Zpět na mapu</a>
+{% else %}
+<p class="page-intro">Přístup mají pouze zaměstnanci firmy.</p>
 {% if form.errors %}
 <p class="login-error">Nesprávné uživatelské jméno nebo heslo.</p>
 {% endif %}
@@ -26,4 +27,5 @@
 
     <button type="submit" class="btn login-submit">Přihlásit se</button>
 </form>
+{% endif %}
 {% endblock %}

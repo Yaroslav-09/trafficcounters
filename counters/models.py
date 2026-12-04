@@ -45,7 +45,11 @@ class Counter(models.Model):
     STATUS_CHOICES = [
         (STATUS_WORKING, 'V provozu'),
         (STATUS_DEFECT, 'Porucha'),
-        (STATUS_DISABLED, 'Vypnuto'),
+    ]
+    EVENT_STATUS_CHOICES = [
+        *STATUS_CHOICES,
+        # Starší záznamy zůstanou čitelné, ale nový stav už zvolit nejde.
+        (STATUS_DISABLED, 'Vypnuto (starší záznam)'),
     ]
 
     STATUS_COLORS = {
@@ -81,6 +85,11 @@ class Counter(models.Model):
     def __str__(self):
         return f'{self.name} ({self.get_status_display()})'
 
+    def get_status_display(self):
+        if self.status == self.STATUS_DISABLED:
+            return 'Vypnuto (starší záznam)'
+        return dict(self.STATUS_CHOICES).get(self.status, self.status)
+
     def get_absolute_url(self):
         return reverse('counter_detail', args=[self.pk])
 
@@ -99,7 +108,7 @@ class CounterEvent(models.Model):
         Counter, related_name='events', on_delete=models.CASCADE, verbose_name='Sčítač'
     )
     status = models.CharField(
-        'Stav', max_length=20, choices=Counter.STATUS_CHOICES
+        'Stav', max_length=20, choices=Counter.EVENT_STATUS_CHOICES
     )
     note = models.TextField('Komentář', blank=True)
     created_at = models.DateTimeField('Datum', auto_now_add=True)
@@ -115,13 +124,13 @@ class CounterEvent(models.Model):
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        verbose_name='User',
+        verbose_name='Změnil(a)',
     )
     photo = models.ImageField(
         upload_to='event_photos/',
         blank=True,
         null=True,
-        verbose_name='Photo',
+        verbose_name='Fotka',
     )
 
     def __str__(self):

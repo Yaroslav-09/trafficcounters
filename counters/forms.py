@@ -1,6 +1,7 @@
 from django import forms
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils import timezone
 
 from .models import Client, Counter, CounterEvent, CounterInspection, CounterType
 
@@ -69,6 +70,9 @@ class CounterForm(forms.ModelForm):
         if not name:
             return None
         existing = model.objects.filter(name__iexact=name).first()
+        if model is CounterType and existing and not existing.is_active:
+            existing.is_active = True
+            existing.save(update_fields=['is_active'])
         return existing or model.objects.create(name=name)
 
     def clean_latitude(self):
@@ -117,11 +121,20 @@ class EventPhotoValidationMixin:
 
 
 class StatusUpdateForm(EventPhotoValidationMixin, forms.ModelForm):
-    """Форма для додавання нового запису в історію (зміна статусу)."""
+    """Form for recording one of the two current operational states."""
+
+    status = forms.ChoiceField(
+        label='Nový stav',
+        choices=[('', 'Vyberte nový stav'), *Counter.STATUS_CHOICES],
+    )
 
     class Meta:
         model = CounterEvent
         fields = ['status', 'note', 'photo']
+        labels = {
+            'note': 'Komentář',
+            'photo': 'Fotka',
+        }
         widgets = {
             'photo': forms.ClearableFileInput(attrs={'accept': 'image/jpeg,image/png,image/gif,image/webp'}),
             'note': forms.Textarea(attrs={'rows': 2, 'placeholder': 'Např.: vyměněn senzor, nyní funguje správně'}),
@@ -132,26 +145,43 @@ class CounterInspectionForm(forms.ModelForm):
     class Meta:
         model = CounterInspection
         fields = ['inspected_at', 'result', 'note', 'next_inspection_at']
+        labels = {
+            'inspected_at': 'Datum kontroly',
+            'result': 'Výsledek kontroly',
+            'note': 'Poznámka',
+            'next_inspection_at': 'Další kontrola',
+        }
         widgets = {
             'inspected_at': forms.DateInput(attrs={'type': 'date'}),
             'next_inspection_at': forms.DateInput(attrs={'type': 'date'}),
             'note': forms.Textarea(attrs={'rows': 3}),
         }
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['inspected_at'].widget.attrs['max'] = timezone.localdate().isoformat()
+
     def clean(self):
         cleaned_data = super().clean()
         inspected_at = cleaned_data.get('inspected_at')
         next_inspection_at = cleaned_data.get('next_inspection_at')
+        if inspected_at and inspected_at > timezone.localdate():
+            self.add_error('inspected_at', 'Datum kontroly nemůže být v budoucnosti.')
         if inspected_at and next_inspection_at and next_inspection_at < inspected_at:
             self.add_error('next_inspection_at', 'Další kontrola nemůže být před datem této kontroly.')
         return cleaned_data
-        labels = {
-            'status': 'Nový stav',
-            'note': 'Komentář',
-        }
 
 
 class CounterEventAdminForm(EventPhotoValidationMixin, forms.ModelForm):
     class Meta:
         model = CounterEvent
         fields = '__all__'
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        choices = (
+            Counter.EVENT_STATUS_CHOICES
+            if self.instance.pk and self.instance.status == Counter.STATUS_DISABLED
+            else Counter.STATUS_CHOICES
+        )
+        self.fields['status'].choices = choices

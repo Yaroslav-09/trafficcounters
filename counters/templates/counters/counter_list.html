@@ -74,11 +74,15 @@
         <select name="sort">
             <option value="name" {% if filters.sort == 'name' %}selected{% endif %}>Názvu A–Z</option>
             <option value="-name" {% if filters.sort == '-name' %}selected{% endif %}>Názvu Z–A</option>
-            <option value="status" {% if filters.sort == 'status' %}selected{% endif %}>Stavu</option>
+            <option value="status" {% if filters.sort == 'status' %}selected{% endif %}>Stavu: v provozu první</option>
+            <option value="-status" {% if filters.sort == '-status' %}selected{% endif %}>Stavu: porucha první</option>
             <option value="client" {% if filters.sort == 'client' %}selected{% endif %}>Klienta A–Z</option>
+            <option value="-client" {% if filters.sort == '-client' %}selected{% endif %}>Klienta Z–A</option>
             <option value="type" {% if filters.sort == 'type' %}selected{% endif %}>Typu A–Z</option>
+            <option value="-type" {% if filters.sort == '-type' %}selected{% endif %}>Typu Z–A</option>
             <option value="verified_newest" {% if filters.sort == 'verified_newest' %}selected{% endif %}>Nedávno ověřených</option>
-            <option value="verified_oldest" {% if filters.sort == 'verified_oldest' %}selected{% endif %}>Nejdéle neověřených</option>
+            <option value="verified_oldest" {% if filters.sort == 'verified_oldest' %}selected{% endif %}>Nejdéle od kontroly (neověřené první)</option>
+            <option value="next_check" {% if filters.sort == 'next_check' %}selected{% endif %}>Termínu kontroly: nejbližší první</option>
             <option value="updated" {% if filters.sort == 'updated' %}selected{% endif %}>Naposledy změněných</option>
             <option value="oldest" {% if filters.sort == 'oldest' %}selected{% endif %}>Nejdéle beze změny</option>
         </select>

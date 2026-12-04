@@ -19,13 +19,12 @@
                 <option value="">Všechny stavy</option>
                 <option value="working">Jen v provozu</option>
                 <option value="defect">Jen v poruše</option>
-                <option value="disabled">Jen vypnuté</option>
             </select>
             <div class="map-navigation-actions">
                 <button id="locate-me-btn" class="btn secondary map-action-btn" type="button">◎ Moje poloha</button>
             </div>
         </section>
-        <button id="add-mode-btn" class="btn toolbar-btn">
+        {% if login_enabled %}<button id="add-mode-btn" class="btn toolbar-btn">
             <span class="btn-label-full">➕ Přidat sčítač</span>
             <span class="btn-label-short">➕ Přidat</span>
         </button>
@@ -33,11 +32,11 @@
             Klepněte na mapu na místě, kde je sčítač umístěn.
             <br><button id="cancel-add-mode" class="btn secondary cancel-add-mode-btn">Zrušit</button>
         </div>
+        {% endif %}
         <div id="legend">
             <div class="legend-group-label">Provozní stav</div>
             <div><span class="badge working">●</span> V provozu</div>
             <div><span class="badge defect">●</span> Porucha</div>
-            <div><span class="badge disabled">●</span> Vypnuto</div>
             <div class="legend-group-label verification-legend-heading">Ověření · barva vnějšího kroužku</div>
             <div><span class="verification-key verified-key"></span> Ověřeno</div>
             <div><span class="verification-key unverified-key"></span> Bez ověření</div>
@@ -262,8 +261,10 @@ document.addEventListener('DOMContentLoaded', function () {
         map.getContainer().style.cursor = on ? 'crosshair' : '';
     }
 
-    addModeBtn.addEventListener('click', function () { setAddMode(true); });
-    cancelAddBtn.addEventListener('click', function () { setAddMode(false); });
+    if (addModeBtn && cancelAddBtn) {
+        addModeBtn.addEventListener('click', function () { setAddMode(true); });
+        cancelAddBtn.addEventListener('click', function () { setAddMode(false); });
+    }
 
     map.on('click', function (e) {
         if (!addMode) return;
@@ -341,6 +342,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     popup.appendChild(status);
                     popup.appendChild(document.createElement('br'));
 
+                    if (c.can_view_detail) {
                     var verification = document.createElement('span');
                     if (!c.last_inspection_date) {
                         verification.textContent = 'Ověření: dosud neověřeno';
@@ -376,6 +378,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     }
                     detailLink.textContent = 'Otevřít detail →';
                     popup.appendChild(detailLink);
+                    }
                     verificationRing.bindPopup(popup);
                     countersLayer.addLayer(marker);
                 });

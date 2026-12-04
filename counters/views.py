@@ -3,11 +3,11 @@ from functools import wraps
 
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth.views import redirect_to_login
+from django.contrib.auth.views import LoginView, redirect_to_login
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
-from django.db import DatabaseError, connection
-from django.db.models import F, OuterRef, Q, Subquery
+from django.db import DatabaseError, connection, transaction
+from django.db.models import Case, F, IntegerField, OuterRef, Q, Subquery, Value, When
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -21,6 +21,8 @@ def staff_required(view_func):
     """Only authenticated staff accounts can view or change business data."""
     @wraps(view_func)
     def wrapped_view(request, *args, **kwargs):
+        if not settings.LOGIN_ENABLED:
+            return redirect(settings.LOGIN_URL)
         if not request.user.is_authenticated:
             return redirect_to_login(request.get_full_path(), settings.LOGIN_URL)
         if not request.user.is_active or not request.user.is_staff:
@@ -40,10 +42,15 @@ def healthz(request):
     return HttpResponse('ok', content_type='text/plain')
 
 
-@staff_required
 def map_view(request):
     """Головна сторінка: карта з усіма лічильниками."""
-    return render(request, 'counters/map.html')
+    return render(request, 'counters/map.html', {'login_enabled': settings.LOGIN_ENABLED})
+
+
+def login_view(request):
+    if not settings.LOGIN_ENABLED:
+        return render(request, 'counters/login.html', {'login_disabled': True})
+    return LoginView.as_view(template_name='counters/login.html')(request)
 
 
 @staff_required
@@ -94,18 +101,36 @@ def counter_list(request):
             | Q(next_inspection_date__lte=today)
         )
 
+    status_order = Case(
+        When(status=Counter.STATUS_WORKING, then=Value(0)),
+        When(status=Counter.STATUS_DEFECT, then=Value(1)),
+        default=Value(2),
+        output_field=IntegerField(),
+    )
+    reverse_status_order = Case(
+        When(status=Counter.STATUS_DEFECT, then=Value(0)),
+        When(status=Counter.STATUS_WORKING, then=Value(1)),
+        default=Value(2),
+        output_field=IntegerField(),
+    )
     sort_options = {
-        'name': 'name', '-name': '-name',
-        'status': 'status', '-status': '-status',
-        'client': 'client__name', '-client': '-client__name',
-        'type': 'counter_type__name', '-type': '-counter_type__name',
-        'verified_newest': F('last_inspection_date').desc(nulls_last=True),
-        'verified_oldest': F('last_inspection_date').asc(nulls_first=True),
-        'updated': '-updated_at', 'oldest': 'updated_at',
+        'name': ('name', 'pk'),
+        '-name': ('-name', 'pk'),
+        'status': (status_order, 'name', 'pk'),
+        '-status': (reverse_status_order, 'name', 'pk'),
+        'client': (F('client__name').asc(nulls_last=True), 'name', 'pk'),
+        '-client': (F('client__name').desc(nulls_last=True), 'name', 'pk'),
+        'type': (F('counter_type__name').asc(nulls_last=True), 'name', 'pk'),
+        '-type': (F('counter_type__name').desc(nulls_last=True), 'name', 'pk'),
+        'verified_newest': (F('last_inspection_date').desc(nulls_last=True), 'name', 'pk'),
+        'verified_oldest': (F('last_inspection_date').asc(nulls_first=True), 'name', 'pk'),
+        'next_check': (F('next_inspection_date').asc(nulls_last=True), 'name', 'pk'),
+        'updated': ('-updated_at', 'name', 'pk'),
+        'oldest': ('updated_at', 'name', 'pk'),
     }
     if sort not in sort_options:
         sort = 'name'
-    counters = counters.order_by(sort_options[sort], 'name')
+    counters = counters.order_by(*sort_options[sort])
 
     page_obj = Paginator(counters, 25).get_page(request.GET.get('page'))
     query_params = request.GET.copy()
@@ -140,7 +165,6 @@ def counter_list(request):
     })
 
 
-@staff_required
 def counters_json(request):
     """
     JSON зі списком усіх лічильників для відображення міток на карті.
@@ -160,7 +184,7 @@ def counters_json(request):
     data = []
     for c in counters:
         overdue = bool(c.next_inspection_date and c.next_inspection_date <= today)
-        data.append({
+        item = {
             'id': c.id,
             'name': c.name,
             'address': c.address,
@@ -169,17 +193,22 @@ def counters_json(request):
             'status': c.status,
             'status_display': c.get_status_display(),
             'color': c.marker_color,
-            'client': c.client.name if c.client_id else '',
-            'counter_type': c.counter_type.name if c.counter_type_id else '',
-            'last_inspection_date': c.last_inspection_date.isoformat() if c.last_inspection_date else '',
-            'next_inspection_date': c.next_inspection_date.isoformat() if c.next_inspection_date else '',
-            'last_inspection_result': c.last_inspection_result or '',
-            'last_inspection_result_display': result_labels.get(c.last_inspection_result, ''),
-            'last_inspector': c.last_inspector or '',
-            'is_verified': bool(c.last_inspection_date and not overdue),
-            'verification_overdue': overdue,
-            'url': c.get_absolute_url(),
-        })
+        }
+        if request.user.is_authenticated and settings.LOGIN_ENABLED:
+            item.update({
+                'client': c.client.name if c.client_id else '',
+                'counter_type': c.counter_type.name if c.counter_type_id else '',
+                'last_inspection_date': c.last_inspection_date.isoformat() if c.last_inspection_date else '',
+                'next_inspection_date': c.next_inspection_date.isoformat() if c.next_inspection_date else '',
+                'last_inspection_result': c.last_inspection_result or '',
+                'last_inspection_result_display': result_labels.get(c.last_inspection_result, ''),
+                'last_inspector': c.last_inspector or '',
+                'is_verified': bool(c.last_inspection_date and not overdue),
+                'verification_overdue': overdue,
+                'url': c.get_absolute_url(),
+                'can_view_detail': True,
+            })
+        data.append(item)
     return JsonResponse({'counters': data})
 
 
@@ -228,43 +257,47 @@ def counter_detail(request, pk):
     if request.method == 'POST':
         if 'inspection_submit' in request.POST:
             inspection_form = CounterInspectionForm(request.POST)
-            status_form = StatusUpdateForm(initial={'status': counter.status})
+            current_status = counter.status if counter.status in dict(Counter.STATUS_CHOICES) else ''
+            status_form = StatusUpdateForm(initial={'status': current_status})
             if inspection_form.is_valid():
-                inspection = inspection_form.save(commit=False)
-                inspection.counter = counter
-                inspection.actor = request.user
-                inspection.save()
+                with transaction.atomic():
+                    inspection = inspection_form.save(commit=False)
+                    inspection.counter = counter
+                    inspection.actor = request.user
+                    inspection.save()
 
-                new_status = (
-                    Counter.STATUS_DEFECT
-                    if inspection.result == CounterInspection.RESULT_ISSUE
-                    else Counter.STATUS_WORKING
-                )
-                if counter.status != new_status:
-                    counter.status = new_status
-                    counter.save(update_fields=['status', 'updated_at'])
-                    CounterEvent.objects.create(
-                        counter=counter,
-                        actor=request.user,
-                        status=new_status,
-                        note='Stav byl aktualizován na základě kontroly.',
+                    new_status = (
+                        Counter.STATUS_DEFECT
+                        if inspection.result == CounterInspection.RESULT_ISSUE
+                        else Counter.STATUS_WORKING
                     )
+                    if counter.status != new_status:
+                        counter.status = new_status
+                        counter.save(update_fields=['status', 'updated_at'])
+                        CounterEvent.objects.create(
+                            counter=counter,
+                            actor=request.user,
+                            status=new_status,
+                            note='Stav byl aktualizován na základě kontroly.',
+                        )
                 messages.success(request, 'Kontrola sčítače byla uložena.')
                 return redirect('counter_detail', pk=counter.pk)
         else:
             status_form = StatusUpdateForm(request.POST, request.FILES)
             inspection_form = CounterInspectionForm()
             if status_form.is_valid():
-                event = status_form.save(commit=False)
-                event.counter = counter
-                event.actor = request.user
-                event.save()
-                counter.status = event.status
-                counter.save(update_fields=['status', 'updated_at'])
+                with transaction.atomic():
+                    event = status_form.save(commit=False)
+                    event.counter = counter
+                    event.actor = request.user
+                    event.save()
+                    counter.status = event.status
+                    counter.save(update_fields=['status', 'updated_at'])
                 messages.success(request, 'Stav byl aktualizován.')
                 return redirect('counter_detail', pk=counter.pk)
     else:
-        status_form = StatusUpdateForm(initial={'status': counter.status})
+        current_status = counter.status if counter.status in dict(Counter.STATUS_CHOICES) else ''
+        status_form = StatusUpdateForm(initial={'status': current_status})
         inspection_form = CounterInspectionForm()
 
     return render(request, 'counters/counter_detail.html', {
